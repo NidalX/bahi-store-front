@@ -48,8 +48,10 @@ const CheckoutDrawer = lazy(() =>
 );
 
 const PRODUCTS_CACHE_KEY = 'bahi_boutique_products_v1';
+const CATALOG_CACHE_KEY = 'bahi_boutique_catalog_cache_v2';
+const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
 const DELIVERY_CACHE_KEY = 'bahi_boutique_delivery_cache_v1';
-const DELIVERY_CACHE_TTL_MS = 15 * 60 * 1000;
+const DELIVERY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 interface PublicStoreState {
   products: Product[];
@@ -103,16 +105,39 @@ export function StorefrontApp() {
     socials: DEFAULT_SOCIALS,
   }));
 
+  const catalogFreshInCacheRef = useRef(false);
+
   const [firestoreSnap, setFirestoreSnap] = useState<Partial<PublicStoreState>>(() => {
     const snap: Partial<PublicStoreState> = {};
     try {
-      const cachedProds = localStorage.getItem(PRODUCTS_CACHE_KEY);
-      if (cachedProds) {
-        const parsed = JSON.parse(cachedProds) as Product[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          snap.products = parsed;
+      const cachedCatalogRaw = localStorage.getItem(CATALOG_CACHE_KEY);
+      if (cachedCatalogRaw) {
+        const parsedCat = JSON.parse(cachedCatalogRaw) as {
+          products?: Product[];
+          socials?: SocialChannel[];
+          cachedAt?: number;
+        };
+        if (parsedCat && Array.isArray(parsedCat.products) && parsedCat.products.length > 0) {
+          snap.products = parsedCat.products;
+          if (Array.isArray(parsedCat.socials) && parsedCat.socials.length > 0) {
+            snap.socials = parsedCat.socials;
+          }
+          if (parsedCat.cachedAt && Date.now() - parsedCat.cachedAt < CATALOG_CACHE_TTL_MS) {
+            catalogFreshInCacheRef.current = true;
+          }
         }
       }
+
+      if (!snap.products) {
+        const cachedProds = localStorage.getItem(PRODUCTS_CACHE_KEY);
+        if (cachedProds) {
+          const parsed = JSON.parse(cachedProds) as Product[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            snap.products = parsed;
+          }
+        }
+      }
+
       const cachedMetaRaw = localStorage.getItem(DELIVERY_CACHE_KEY);
       if (cachedMetaRaw) {
         const parsedMeta = JSON.parse(cachedMetaRaw) as {
@@ -244,10 +269,15 @@ export function StorefrontApp() {
 
   const loadCatalog = useCallback(async (isManualRetry = false) => {
     if (isManualRetry) {
+      catalogFreshInCacheRef.current = false;
       firestoreQuotaExceededRef.current = false;
       resetFirestorePublicCooldown();
       setCatalogError(false);
       setCatalogLoading(true);
+    } else if (catalogFreshInCacheRef.current) {
+      setCatalogLoading(false);
+      setCatalogError(false);
+      return;
     }
 
     try {
@@ -262,14 +292,19 @@ export function StorefrontApp() {
       }));
       setCatalogLoading(false);
       setCatalogError(false);
-      void ensureDeliveryMetaLoaded();
 
       if (catalog.products.length > 0) {
         try {
           for (const limit of [60, 24, 12, 6]) {
-            const serialized = JSON.stringify(catalog.products.slice(0, limit));
-            if (serialized.length <= 2_500_000) {
-              localStorage.setItem(PRODUCTS_CACHE_KEY, serialized);
+            const slice = catalog.products.slice(0, limit);
+            const serializedV2 = JSON.stringify({
+              products: slice,
+              socials: catalog.socials,
+              cachedAt: Date.now(),
+            });
+            if (serializedV2.length <= 2_500_000) {
+              localStorage.setItem(CATALOG_CACHE_KEY, serializedV2);
+              catalogFreshInCacheRef.current = true;
               break;
             }
           }
@@ -279,6 +314,7 @@ export function StorefrontApp() {
       } else {
         try {
           localStorage.removeItem(PRODUCTS_CACHE_KEY);
+          localStorage.removeItem(CATALOG_CACHE_KEY);
         } catch {
           // Ignore storage errors
         }

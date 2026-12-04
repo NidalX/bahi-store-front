@@ -629,9 +629,9 @@ export function StorefrontApp() {
     const ct = res.headers.get('content-type') || '';
     if (!ct.includes('application/json')) {
       throw new Error(
-        firestoreError instanceof Error && firestoreError.message
-          ? 'تعذر حفظ الطلب في قاعدة البيانات، يرجى التحقق من اتصال الإنترنت والمحاولة مجدداً'
-          : 'تعذر تسجيل الطلب حالياً، يرجى المحاولة مرة أخرى'
+        firestoreError instanceof Error
+          ? 'يرجى التواصل معنا عبر الإنستقرام لاستقبال طلبك'
+          : 'يرجى التواصل معنا عبر الإنستقرام لاستقبال طلبك'
       );
     }
 
@@ -642,7 +642,7 @@ export function StorefrontApp() {
     };
 
     if (!res.ok || !data.order) {
-      throw new Error(data.error || 'تعذر تأكيد الطلب');
+      throw new Error(data.error || 'يرجى التواصل معنا عبر الإنستقرام لاستقبال طلبك');
     }
 
     if (data.store) {
@@ -657,6 +657,11 @@ export function StorefrontApp() {
     () => store.socials.filter((s) => s.active),
     [store.socials]
   );
+
+  const instagramUrl = useMemo(() => {
+    const ig = activeSocials.find((s) => s.platform === 'instagram' && s.url);
+    return ig?.url || 'https://instagram.com/bahii_boutique';
+  }, [activeSocials]);
 
   return (
     <div id="top" className="min-h-screen flex flex-col bg-[#F6F6F4] text-[#141518] overflow-x-hidden">
@@ -1021,6 +1026,7 @@ export function StorefrontApp() {
             wilayas={store.wilayas}
             offices={store.offices}
             overrides={store.municipalityOverrides}
+            instagramUrl={instagramUrl}
             onClose={() => setDrawerOpen(false)}
             onUpdateQuantity={handleUpdateCartQuantity}
             onRemoveItem={handleRemoveCartItem}

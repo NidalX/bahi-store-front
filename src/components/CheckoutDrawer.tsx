@@ -3,6 +3,7 @@ import {
   Building2,
   CheckCircle2,
   Home,
+  Instagram,
   Minus,
   Plus,
   ShoppingBag,
@@ -37,6 +38,7 @@ interface CheckoutDrawerProps {
   wilayas: WilayaData[];
   offices: DeliveryOffice[];
   overrides: MunicipalityOverride[];
+  instagramUrl?: string;
   onClose: () => void;
   onUpdateQuantity: (productId: string, size: SizeKey, quantity: number, color?: string) => void;
   onRemoveItem: (productId: string, size: SizeKey, color?: string) => void;
@@ -59,6 +61,7 @@ export function CheckoutDrawer({
   wilayas,
   offices,
   overrides,
+  instagramUrl,
   onClose,
   onUpdateQuantity,
   onRemoveItem,
@@ -262,7 +265,11 @@ export function CheckoutDrawer({
       setAddressNote('');
       scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر تسجيل الطلب، يرجى المحاولة مجدداً');
+      setErrorMsg(
+        err instanceof Error && err.message
+          ? err.message
+          : 'يرجى التواصل معنا عبر الإنستقرام لاستقبال طلبك'
+      );
       scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSubmitting(false);
@@ -480,8 +487,21 @@ export function CheckoutDrawer({
                   <h3 className="text-sm font-bold text-[#141518]">بيانات التوصيل والاستلام</h3>
 
                   {errorMsg && (
-                    <div className="rounded-lg bg-[#FDF2F2] border border-[#C53030]/25 px-3.5 py-2.5 text-xs font-semibold text-[#9B1C1C]">
-                      {errorMsg}
+                    <div className="rounded-lg bg-[#FDF2F2] border border-[#C53030]/25 px-3.5 py-2.5 text-xs font-semibold text-[#9B1C1C] space-y-2">
+                      <p>{errorMsg}</p>
+                      {errorMsg.includes('الإنستقرام') &&
+                        instagramUrl &&
+                        /^https?:\/\//i.test(instagramUrl) && (
+                          <a
+                            href={instagramUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-md bg-[#141518] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#272930]"
+                          >
+                            <Instagram className="h-3.5 w-3.5 text-[#E4BE8D]" />
+                            <span>التواصل عبر الإنستقرام</span>
+                          </a>
+                        )}
                     </div>
                   )}
 

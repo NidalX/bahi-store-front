@@ -26,15 +26,12 @@ export function CartChoiceModal({
 
   return (
     <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onContinueShopping();
-      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="cart-choice-title"
     >
-      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white border border-black/10 p-4 sm:p-6 shadow-2xl space-y-4 sm:space-y-5">
+      <div className="w-full max-w-md rounded-2xl bg-white border border-black/10 p-4 sm:p-6 shadow-2xl space-y-4 sm:space-y-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5 text-[#141518]">
             <CheckCircle2 className="h-5 w-5 text-[#1E6F4E] shrink-0" />
@@ -46,7 +43,7 @@ export function CartChoiceModal({
             type="button"
             onClick={onContinueShopping}
             aria-label="إغلاق"
-            className="touch-manipulation flex h-9 w-9 items-center justify-center rounded-lg text-[#5C5E64] hover:bg-black/5 transition-colors shrink-0"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-[#5C5E64] hover:bg-black/5 transition-colors shrink-0"
           >
             <X className="h-5 w-5" />
           </button>
@@ -57,7 +54,7 @@ export function CartChoiceModal({
             src={addedItem.product.image}
             alt={addedItem.product.name}
             referrerPolicy="no-referrer"
-            className="h-14 w-14 sm:h-16 sm:w-16 rounded-lg object-cover bg-[#ECECE8] shrink-0"
+            className="h-14 w-14 sm:h-16 sm:w-16 rounded-lg object-contain bg-white border border-black/6 shrink-0"
           />
           <div className="min-w-0 flex-1 space-y-1">
             <p className="text-sm font-semibold text-[#141518] truncate">{addedItem.product.name}</p>
@@ -80,7 +77,7 @@ export function CartChoiceModal({
           <button
             type="button"
             onClick={onBuyNow}
-            className="touch-manipulation min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#141518] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#272930] transition-colors whitespace-nowrap"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#141518] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#272930] transition-colors whitespace-nowrap"
           >
             <ShoppingBag className="h-4 w-4 shrink-0" />
             <span>شراء الآن</span>
@@ -88,7 +85,7 @@ export function CartChoiceModal({
           <button
             type="button"
             onClick={onContinueShopping}
-            className="touch-manipulation min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-semibold text-[#141518] hover:bg-[#F6F6F4] transition-colors whitespace-nowrap"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-semibold text-[#141518] hover:bg-[#F6F6F4] transition-colors whitespace-nowrap"
           >
             <span>متابعة التسوق</span>
             <ArrowLeft className="h-4 w-4 shrink-0" />

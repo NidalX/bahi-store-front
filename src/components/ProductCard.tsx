@@ -1,38 +1,132 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Minus, Plus, Shirt, ShoppingBag } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Minus, Plus, Shirt, ShoppingBag } from 'lucide-react';
 import type { Product, SizeKey } from '../types/store';
 import { SIZES } from '../types/store';
-import { formatDzd, getFirstAvailableSize, getTotalProductStock } from '../utils/delivery';
+import {
+  formatDzd,
+  getFirstAvailableSize,
+  getProductColorTotalStock,
+  getProductSizeStock,
+  getTotalProductStock,
+} from '../utils/delivery';
 
 interface ProductCardProps {
   product: Product;
   onAddToCart: (product: Product, size: SizeKey, quantity: number, color?: string) => void;
+  prioritizeImage?: boolean;
 }
 
-export function ProductCard({ product, onAddToCart }: ProductCardProps) {
-  const [selectedSize, setSelectedSize] = useState<SizeKey>(() => getFirstAvailableSize(product));
+export function ProductCard({
+  product,
+  onAddToCart,
+  prioritizeImage = false,
+}: ProductCardProps) {
+  const images = useMemo(() => {
+    const raw = [product.image, ...(product.galleryImages || [])]
+      .map((u) => String(u || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set(raw));
+  }, [product.image, product.galleryImages]);
+
   const availableColors = useMemo(
     () => (product.colors || []).map((c) => c.trim()).filter(Boolean),
     [product.colors]
   );
-  const [selectedColor, setSelectedColor] = useState<string>(() => availableColors[0] || '');
+
+  // Auto-rotate and allow manual navigation whenever multiple photos exist
+  const hasMultipleImages = images.length > 1;
+  const canSwipe = hasMultipleImages;
+
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const swipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lockedHorizontal: boolean;
+  } | null>(null);
+
+  const initialColor =
+    availableColors.length === 0
+      ? ''
+      : availableColors.find((c) => getProductColorTotalStock(product, c) > 0) ||
+        availableColors[0];
+
+  const [selectedColor, setSelectedColor] = useState<string>(initialColor);
+
+  const [selectedSize, setSelectedSize] = useState<SizeKey>(() =>
+    getFirstAvailableSize(product, initialColor || undefined)
+  );
   const [quantity, setQuantity] = useState<number>(1);
-  const [imgError, setImgError] = useState<boolean>(false);
+
+  useEffect(() => {
+    setActiveImageIdx(0);
+    setFailedImages({});
+    setDragOffsetPx(0);
+    setIsDragging(false);
+    const nextColor =
+      availableColors.length === 0
+        ? ''
+        : availableColors.find((c) => getProductColorTotalStock(product, c) > 0) ||
+          availableColors[0];
+    setSelectedColor(nextColor);
+    setSelectedSize(getFirstAvailableSize(product, nextColor || undefined));
+    setQuantity(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [product.id]);
+
+  useEffect(() => {
+    if (activeImageIdx >= images.length) {
+      setActiveImageIdx(0);
+    }
+  }, [activeImageIdx, images.length]);
+
+  // Automatically advance to the next image every 5 seconds
+  useEffect(() => {
+    if (!hasMultipleImages || isDragging) return;
+    const timer = window.setInterval(() => {
+      setActiveImageIdx((prev) => (prev + 1) % images.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [hasMultipleImages, images.length, isDragging, activeImageIdx]);
 
   useEffect(() => {
     if (availableColors.length === 0) {
       setSelectedColor('');
     } else if (!availableColors.includes(selectedColor)) {
-      setSelectedColor(availableColors[0]);
+      const firstInStock = availableColors.find(
+        (c) => getProductColorTotalStock(product, c) > 0
+      );
+      setSelectedColor(firstInStock || availableColors[0]);
     }
-  }, [availableColors, selectedColor]);
+  }, [availableColors, selectedColor, product]);
 
   const totalStock = getTotalProductStock(product);
-  const sizeStock = product.stock?.[selectedSize] ?? 0;
+  const activeColor = availableColors.length > 0 ? selectedColor : undefined;
+  const sizeStock = getProductSizeStock(product, selectedSize, activeColor);
+  const selectedColorTotal = activeColor
+    ? getProductColorTotalStock(product, activeColor)
+    : totalStock;
+
+  const handleColorChange = (color: string) => {
+    setSelectedColor(color);
+    const availForCurrentSize = getProductSizeStock(product, selectedSize, color);
+    if (availForCurrentSize <= 0) {
+      const nextSize = getFirstAvailableSize(product, color);
+      setSelectedSize(nextSize);
+      const nextMax = getProductSizeStock(product, nextSize, color);
+      setQuantity((q) => (nextMax > 0 ? Math.min(q, nextMax) : 1));
+    } else if (quantity > availForCurrentSize) {
+      setQuantity(availForCurrentSize);
+    }
+  };
 
   const handleSizeChange = (size: SizeKey) => {
     setSelectedSize(size);
-    const maxForSize = product.stock?.[size] ?? 0;
+    const maxForSize = getProductSizeStock(product, size, activeColor);
     if (maxForSize <= 0) {
       setQuantity(1);
     } else if (quantity > maxForSize) {
@@ -54,31 +148,177 @@ export function ProductCard({ product, onAddToCart }: ProductCardProps) {
       product,
       selectedSize,
       Math.min(quantity, sizeStock),
-      selectedColor || undefined
+      activeColor || undefined
     );
     setQuantity(1);
   };
 
+  const goToPrev = () => {
+    if (!canSwipe) return;
+    setActiveImageIdx((prev) => (prev - 1 + images.length) % images.length);
+  };
+
+  const goToNext = () => {
+    if (!canSwipe) return;
+    setActiveImageIdx((prev) => (prev + 1) % images.length);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!canSwipe) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    swipeRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lockedHorizontal: false,
+    };
+    setIsDragging(true);
+    setDragOffsetPx(0);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!canSwipe || !swipeRef.current || swipeRef.current.pointerId !== e.pointerId) return;
+    const dx = e.clientX - swipeRef.current.startX;
+    const dy = e.clientY - swipeRef.current.startY;
+    if (!swipeRef.current.lockedHorizontal) {
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+        swipeRef.current.lockedHorizontal = true;
+      } else if (Math.abs(dy) > 12) {
+        swipeRef.current = null;
+        setIsDragging(false);
+        setDragOffsetPx(0);
+        return;
+      } else {
+        return;
+      }
+    }
+    const atStart = activeImageIdx === 0 && dx > 0;
+    const atEnd = activeImageIdx === images.length - 1 && dx < 0;
+    setDragOffsetPx(atStart || atEnd ? dx * 0.35 : dx);
+  };
+
+  const finishSwipe = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!swipeRef.current || swipeRef.current.pointerId !== e.pointerId) return;
+    const dx = e.clientX - swipeRef.current.startX;
+    const threshold = 42;
+    if (swipeRef.current.lockedHorizontal) {
+      if (dx <= -threshold && activeImageIdx < images.length - 1) {
+        setActiveImageIdx((prev) => prev + 1);
+      } else if (dx >= threshold && activeImageIdx > 0) {
+        setActiveImageIdx((prev) => prev - 1);
+      }
+    }
+    swipeRef.current = null;
+    setIsDragging(false);
+    setDragOffsetPx(0);
+  };
+
+  const displayedImages = canSwipe ? images : images.slice(0, 1);
+
   return (
     <article className="group flex flex-col bg-white border border-black/8 rounded-xl overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/5">
-      <div className="relative aspect-[4/3] w-full bg-[#ECECE8] overflow-hidden">
-        {!imgError && product.image ? (
-          <img
-            src={product.image}
-            alt={product.name}
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-          />
+      <div
+        dir="ltr"
+        onPointerDown={canSwipe ? handlePointerDown : undefined}
+        onPointerMove={canSwipe ? handlePointerMove : undefined}
+        onPointerUp={canSwipe ? finishSwipe : undefined}
+        onPointerCancel={canSwipe ? finishSwipe : undefined}
+        className={`relative aspect-[3/4] w-full bg-[#F7F7F5] overflow-hidden select-none ${
+          canSwipe ? 'touch-pan-y cursor-grab active:cursor-grabbing' : ''
+        }`}
+      >
+        {displayedImages.length > 0 ? (
+          <div
+            className={`flex h-full w-full ${
+              isDragging ? '' : 'transition-transform duration-500 ease-out'
+            }`}
+            style={{
+              transform: canSwipe
+                ? `translateX(calc(-${activeImageIdx * 100}% + ${dragOffsetPx}px))`
+                : 'translateX(0)',
+            }}
+          >
+            {displayedImages.map((imgUrl, idx) => (
+              <div
+                key={`${imgUrl}-${idx}`}
+                className="h-full w-full shrink-0 flex items-center justify-center"
+              >
+                {!failedImages[idx] ? (
+                  <img
+                    src={imgUrl}
+                    alt={`${product.name} ${displayedImages.length > 1 ? idx + 1 : ''}`}
+                    draggable={false}
+                    loading={prioritizeImage && idx === 0 ? 'eager' : 'lazy'}
+                    decoding="async"
+                    fetchPriority={prioritizeImage && idx === 0 ? 'high' : 'auto'}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setFailedImages((prev) => ({ ...prev, [idx]: true }))
+                    }
+                    className={`h-full w-full object-contain ${
+                      !canSwipe ? 'transition-transform duration-300 group-hover:scale-[1.02]' : ''
+                    }`}
+                  />
+                ) : (
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#ECECE8] to-[#DFDFD9] text-[#5C5E64] p-6 text-center">
+                    <Shirt className="h-10 w-10 stroke-[1.5]" />
+                    <span className="text-sm font-medium text-[#141518]">{product.name}</span>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#ECECE8] to-[#DFDFD9] text-[#5C5E64] p-6 text-center">
             <Shirt className="h-10 w-10 stroke-[1.5]" />
             <span className="text-sm font-medium text-[#141518]">{product.name}</span>
           </div>
         )}
+
+        {canSwipe && (
+          <>
+            <button
+              type="button"
+              onClick={goToPrev}
+              aria-label="الصورة السابقة"
+              className="hidden sm:flex absolute left-2.5 top-1/2 -translate-y-1/2 h-8 w-8 items-center justify-center rounded-lg bg-white/85 text-[#141518] shadow-sm hover:bg-white transition-opacity opacity-0 group-hover:opacity-100"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={goToNext}
+              aria-label="الصورة التالية"
+              className="hidden sm:flex absolute right-2.5 top-1/2 -translate-y-1/2 h-8 w-8 items-center justify-center rounded-lg bg-white/85 text-[#141518] shadow-sm hover:bg-white transition-opacity opacity-0 group-hover:opacity-100"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+
+            <div className="absolute bottom-2.5 inset-x-0 flex items-center justify-center gap-1.5 pointer-events-none">
+              {displayedImages.map((_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setActiveImageIdx(idx)}
+                  aria-label={`صورة ${idx + 1}`}
+                  className={`pointer-events-auto h-1.5 rounded-full transition-all ${
+                    idx === activeImageIdx
+                      ? 'w-5 bg-[#141518] ring-1 ring-white/80 shadow-sm'
+                      : 'w-1.5 bg-[#141518]/30 ring-1 ring-white/70 hover:bg-[#141518]/60'
+                  }`}
+                />
+              ))}
+            </div>
+
+            <span className="absolute top-2.5 left-2.5 rounded-md bg-[#141518]/70 px-2 py-0.5 text-[10px] font-semibold font-mono-num text-white">
+              {activeImageIdx + 1} / {displayedImages.length}
+            </span>
+          </>
+        )}
       </div>
 
-      <div className="flex flex-1 flex-col justify-between p-4 sm:p-5 gap-3.5 sm:gap-4">
+      <div dir="rtl" className="flex flex-1 flex-col justify-between p-4 sm:p-5 gap-3.5 sm:gap-4">
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2 text-xs text-[#64676E]">
             <span className="tabular-nums">
@@ -105,22 +345,35 @@ export function ProductCard({ product, onAddToCart }: ProductCardProps) {
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[#4A4C52]">الألوان المتوفرة:</span>
-                {selectedColor && (
-                  <span className="text-xs font-semibold text-[#141518]">{selectedColor}</span>
+                {activeColor && (
+                  <span className="text-xs font-semibold text-[#141518] tabular-nums">
+                    {activeColor}
+                    {product.colorStocks?.[activeColor] ? ` (${selectedColorTotal} قطعة)` : ''}
+                  </span>
                 )}
               </div>
-              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={`ألوان ${product.name}`}>
+              <div
+                className="flex flex-wrap gap-1.5"
+                role="radiogroup"
+                aria-label={`ألوان ${product.name}`}
+              >
                 {availableColors.map((color) => {
                   const isColorSelected = selectedColor === color;
+                  const colorCount = getProductColorTotalStock(product, color);
+                  const hasPerColorMap = Boolean(product.colorStocks?.[color]);
+                  const isOut = hasPerColorMap && colorCount <= 0;
                   return (
                     <button
                       key={color}
                       type="button"
-                      onClick={() => setSelectedColor(color)}
-                      className={`touch-manipulation min-h-[34px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        isColorSelected
-                          ? 'border-[#141518] bg-[#141518] text-white'
-                          : 'border-black/12 bg-[#FAF9F7] text-[#141518] hover:border-black/30'
+                      disabled={isOut}
+                      onClick={() => handleColorChange(color)}
+                      className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        isOut
+                          ? 'border-black/6 bg-[#F4F4F1] text-[#A0A3AA] line-through cursor-not-allowed'
+                          : isColorSelected
+                            ? 'border-[#141518] bg-[#141518] text-white'
+                            : 'border-black/12 bg-[#FAF9F7] text-[#141518] hover:border-black/30'
                       }`}
                     >
                       {color}
@@ -134,13 +387,19 @@ export function ProductCard({ product, onAddToCart }: ProductCardProps) {
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-[#4A4C52]">المقاس:</span>
             <span className="text-[11px] sm:text-xs text-[#64676E] tabular-nums">
-              {sizeStock > 0 ? `المتبقي لمقاس ${selectedSize}: ${sizeStock}` : `مقاس ${selectedSize} غير متوفر`}
+              {sizeStock > 0
+                ? `المتبقي لمقاس ${selectedSize}: ${sizeStock}`
+                : `مقاس ${selectedSize} غير متوفر`}
             </span>
           </div>
 
-          <div className="grid grid-cols-5 gap-1.5 sm:gap-2" role="radiogroup" aria-label={`مقاسات ${product.name}`}>
+          <div
+            className="grid grid-cols-5 gap-1.5 sm:gap-2"
+            role="radiogroup"
+            aria-label={`مقاسات ${product.name}`}
+          >
             {SIZES.map((size) => {
-              const available = product.stock?.[size] ?? 0;
+              const available = getProductSizeStock(product, size, activeColor);
               const isSelected = selectedSize === size;
               return (
                 <button
@@ -148,7 +407,7 @@ export function ProductCard({ product, onAddToCart }: ProductCardProps) {
                   type="button"
                   onClick={() => handleSizeChange(size)}
                   disabled={available === 0}
-                  className={`touch-manipulation min-h-[38px] sm:min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-semibold font-display transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B48A5A] ${
+                  className={`min-h-[38px] sm:min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-semibold font-display transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B48A5A] ${
                     available === 0
                       ? 'border-black/6 bg-[#F4F4F1] text-[#A0A3AA] line-through cursor-not-allowed'
                       : isSelected
@@ -169,7 +428,7 @@ export function ProductCard({ product, onAddToCart }: ProductCardProps) {
                 onClick={handleDecrement}
                 disabled={sizeStock === 0 || quantity <= 1}
                 aria-label="إنقاص الكمية"
-                className="touch-manipulation flex h-full w-9 sm:w-10 items-center justify-center text-[#141518] hover:bg-black/5 disabled:opacity-40 rounded-r-lg transition-colors"
+                className="flex h-full w-9 sm:w-10 items-center justify-center text-[#141518] hover:bg-black/5 disabled:opacity-40 rounded-r-lg transition-colors"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
@@ -181,7 +440,7 @@ export function ProductCard({ product, onAddToCart }: ProductCardProps) {
                 onClick={handleIncrement}
                 disabled={sizeStock === 0 || quantity >= sizeStock}
                 aria-label="زيادة الكمية"
-                className="touch-manipulation flex h-full w-9 sm:w-10 items-center justify-center text-[#141518] hover:bg-black/5 disabled:opacity-40 rounded-l-lg transition-colors"
+                className="flex h-full w-9 sm:w-10 items-center justify-center text-[#141518] hover:bg-black/5 disabled:opacity-40 rounded-l-lg transition-colors"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -191,7 +450,7 @@ export function ProductCard({ product, onAddToCart }: ProductCardProps) {
               type="button"
               onClick={handleAdd}
               disabled={sizeStock === 0}
-              className="touch-manipulation flex-1 min-w-0 min-h-[44px] inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-[#141518] px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold text-white transition-colors hover:bg-[#272930] disabled:bg-[#D4D5D9] disabled:text-[#787B82] disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B48A5A]"
+              className="flex-1 min-w-0 min-h-[44px] inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-[#141518] px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold text-white transition-colors hover:bg-[#272930] disabled:bg-[#D4D5D9] disabled:text-[#787B82] disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B48A5A]"
             >
               <ShoppingBag className="h-4 w-4 shrink-0" />
               <span>{sizeStock === 0 ? 'نفذت الكمية' : 'أضف إلى السلة'}</span>

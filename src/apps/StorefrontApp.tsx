@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   Instagram,
@@ -11,15 +11,15 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import { CartChoiceModal } from '../components/CartChoiceModal';
-import { DeliveryEstimatorSection } from '../components/DeliveryEstimatorSection';
+import { CheckoutDrawer } from '../components/CheckoutDrawer';
 import { ProductCard } from '../components/ProductCard';
-import { DEFAULT_DELIVERY_OFFICES, DEFAULT_SOCIALS } from '../data/storeDefaults';
+import { buildInitialStoreData } from '../data/initialStore';
 import {
   createOrderInFirestore,
-  fetchDeliveryMetaFromFirestore,
-  fetchStorefrontCatalogFromFirestore,
-  resetFirestorePublicCooldown,
-} from '../services/firebasePublic';
+  fetchDeliveryConfigFromFirestore,
+  fetchPublicCatalogFromFirestore,
+  type PublicStoreSnapshot,
+} from '../services/firebaseStore';
 import type {
   CartItem,
   DeliveryOffice,
@@ -34,24 +34,7 @@ import type {
   WilayaData,
 } from '../types/store';
 import { SIZES } from '../types/store';
-import {
-  getOrderCooldownRemainingSeconds,
-  getProductSizeStock,
-  isValidAlgerianMobile,
-  normalizeAlgerianPhone,
-  recordOrderSubmissionTimestamp,
-  resolveDeliveryFee,
-} from '../utils/delivery';
-
-const CheckoutDrawer = lazy(() =>
-  import('../components/CheckoutDrawer').then((m) => ({ default: m.CheckoutDrawer }))
-);
-
-const PRODUCTS_CACHE_KEY = 'bahi_boutique_products_v1';
-const CATALOG_CACHE_KEY = 'bahi_boutique_catalog_cache_v2';
-const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
-const DELIVERY_CACHE_KEY = 'bahi_boutique_delivery_cache_v1';
-const DELIVERY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+import { resolveDeliveryFee } from '../utils/delivery';
 
 interface PublicStoreState {
   products: Product[];
@@ -80,90 +63,80 @@ function renderSocialIcon(platform: SocialPlatform) {
   }
 }
 
-function generateOrderIdentifiers(): { id: string; orderNumber: string } {
-  const now = Date.now();
-  let randHex = '';
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    const buf = new Uint8Array(4);
-    crypto.getRandomValues(buf);
-    randHex = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
-  } else {
-    randHex = Math.random().toString(36).slice(2, 10).padEnd(8, '0').toUpperCase();
+const DELIVERY_CACHE_KEY = 'bahi_boutique_delivery_v1';
+const SOCIALS_CACHE_KEY = 'bahi_boutique_socials_v1';
+const PRODUCTS_CACHE_KEY = 'bahi_boutique_products_v1';
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+function readCachedWithTtl<T>(key: string): { data: T; fresh: boolean } | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: number; data?: T };
+    if (!parsed || parsed.data === undefined) return null;
+    const age = Date.now() - Number(parsed.savedAt || 0);
+    return { data: parsed.data, fresh: age >= 0 && age < CACHE_TTL_MS };
+  } catch {
+    return null;
   }
-  return {
-    id: `ord-${now}-${randHex.toLowerCase()}`,
-    orderNumber: `BB-${String(now).slice(-5)}-${randHex}`,
-  };
 }
 
 export function StorefrontApp() {
-  const [fallbackStore, setFallbackStore] = useState<PublicStoreState>(() => ({
-    products: [],
-    offices: DEFAULT_DELIVERY_OFFICES,
-    wilayas: [],
-    municipalityOverrides: [],
-    socials: DEFAULT_SOCIALS,
-  }));
-
-  const catalogFreshInCacheRef = useRef(false);
-
-  const [firestoreSnap, setFirestoreSnap] = useState<Partial<PublicStoreState>>(() => {
-    const snap: Partial<PublicStoreState> = {};
+  const initial = useMemo(() => buildInitialStoreData(), []);
+  const [fallbackStore, setFallbackStore] = useState<PublicStoreState>({
+    products: initial.products,
+    offices: initial.offices,
+    wilayas: initial.wilayas,
+    municipalityOverrides: initial.municipalityOverrides,
+    socials: initial.socials,
+  });
+  const [firestoreSnap, setFirestoreSnap] = useState<Partial<PublicStoreSnapshot>>(() => {
+    const next: Partial<PublicStoreSnapshot> = {};
     try {
-      const cachedCatalogRaw = localStorage.getItem(CATALOG_CACHE_KEY);
-      if (cachedCatalogRaw) {
-        const parsedCat = JSON.parse(cachedCatalogRaw) as {
-          products?: Product[];
-          socials?: SocialChannel[];
-          cachedAt?: number;
-        };
-        if (parsedCat && Array.isArray(parsedCat.products) && parsedCat.products.length > 0) {
-          snap.products = parsedCat.products;
-          if (Array.isArray(parsedCat.socials) && parsedCat.socials.length > 0) {
-            snap.socials = parsedCat.socials;
-          }
-          if (parsedCat.cachedAt && Date.now() - parsedCat.cachedAt < CATALOG_CACHE_TTL_MS) {
-            catalogFreshInCacheRef.current = true;
-          }
+      const cachedProds = localStorage.getItem(PRODUCTS_CACHE_KEY);
+      if (cachedProds) {
+        const parsed = JSON.parse(cachedProds) as Product[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          next.products = parsed;
         }
       }
-
-      if (!snap.products) {
-        const cachedProds = localStorage.getItem(PRODUCTS_CACHE_KEY);
-        if (cachedProds) {
-          const parsed = JSON.parse(cachedProds) as Product[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            snap.products = parsed;
-          }
-        }
+      const cachedSocials = readCachedWithTtl<SocialChannel[]>(SOCIALS_CACHE_KEY);
+      if (cachedSocials && Array.isArray(cachedSocials.data) && cachedSocials.data.length > 0) {
+        next.socials = cachedSocials.data;
       }
-
-      const cachedMetaRaw = localStorage.getItem(DELIVERY_CACHE_KEY);
-      if (cachedMetaRaw) {
-        const parsedMeta = JSON.parse(cachedMetaRaw) as {
-          offices?: DeliveryOffice[];
-          wilayas?: WilayaData[];
-          municipalityOverrides?: MunicipalityOverride[];
-          cachedAt?: number;
-        };
-        if (parsedMeta && Array.isArray(parsedMeta.wilayas) && parsedMeta.wilayas.length > 0) {
-          snap.offices = parsedMeta.offices;
-          snap.wilayas = parsedMeta.wilayas;
-          snap.municipalityOverrides = parsedMeta.municipalityOverrides || [];
+      const cachedDelivery = readCachedWithTtl<{
+        offices: DeliveryOffice[];
+        wilayas: WilayaData[];
+        municipalityOverrides: MunicipalityOverride[];
+      }>(DELIVERY_CACHE_KEY);
+      if (cachedDelivery?.data) {
+        if (cachedDelivery.data.offices?.length) next.offices = cachedDelivery.data.offices;
+        if (cachedDelivery.data.wilayas?.length) next.wilayas = cachedDelivery.data.wilayas;
+        if (cachedDelivery.data.municipalityOverrides) {
+          next.municipalityOverrides = cachedDelivery.data.municipalityOverrides;
         }
       }
     } catch {
-      // Ignore storage read errors
+      // Ignore cache read error
     }
-    return snap;
+    return next;
   });
-
-  const [catalogLoading, setCatalogLoading] = useState<boolean>(
-    () => firestoreSnap.products === undefined
-  );
-  const [catalogError, setCatalogError] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(() => {
+    try {
+      const cached = localStorage.getItem(PRODUCTS_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as Product[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return false;
+        }
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return true;
+  });
   const [selectedSizeFilter, setSelectedSizeFilter] = useState<SizeKey | 'الكل'>('الكل');
-  const [visibleProductCount, setVisibleProductCount] = useState(24);
+
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem('bahi_boutique_cart');
@@ -183,160 +156,63 @@ export function StorefrontApp() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerInitialView, setDrawerInitialView] = useState<'cart' | 'checkout'>('cart');
 
-  const deliverySectionRef = useRef<HTMLDivElement | null>(null);
-  const deliveryFetchedRef = useRef(false);
-  const firestoreQuotaExceededRef = useRef(false);
-  const mountedRef = useRef(true);
-  const hasCachedProductsRef = useRef(Boolean(firestoreSnap.products && firestoreSnap.products.length > 0));
+  // Lightweight single-shot catalog fetch on homepage load (avoids 6 real-time onSnapshot listeners & 69-wilaya reads)
+  useEffect(() => {
+    let active = true;
 
-  const ensureDeliveryMetaLoaded = useCallback(async () => {
-    if (deliveryFetchedRef.current) return;
-
-    try {
-      const cachedRaw = localStorage.getItem(DELIVERY_CACHE_KEY);
-      if (cachedRaw) {
-        const parsed = JSON.parse(cachedRaw) as {
-          offices?: DeliveryOffice[];
-          wilayas?: WilayaData[];
-          municipalityOverrides?: MunicipalityOverride[];
-          cachedAt?: number;
-        };
-        if (
-          parsed?.cachedAt &&
-          Date.now() - parsed.cachedAt < DELIVERY_CACHE_TTL_MS &&
-          Array.isArray(parsed.wilayas) &&
-          parsed.wilayas.length > 0
-        ) {
-          deliveryFetchedRef.current = true;
-          setFirestoreSnap((prev) => ({
-            ...prev,
-            offices: parsed.offices,
-            wilayas: parsed.wilayas,
-            municipalityOverrides: parsed.municipalityOverrides || [],
-          }));
-          return;
-        }
-      }
-    } catch {
-      // Ignore cache read error
-    }
-
-    deliveryFetchedRef.current = true;
-    if (!firestoreQuotaExceededRef.current) {
+    const persistProductsCache = (list: Product[]) => {
       try {
-        const meta = await fetchDeliveryMetaFromFirestore();
-        if (meta.wilayas.length > 0 || meta.offices.length > 0) {
-          setFirestoreSnap((prev) => ({
-            ...prev,
-            offices: meta.offices,
-            wilayas: meta.wilayas,
-            municipalityOverrides: meta.municipalityOverrides,
-          }));
-          if (meta.wilayas.length > 0) {
-            try {
-              localStorage.setItem(
-                DELIVERY_CACHE_KEY,
-                JSON.stringify({ ...meta, cachedAt: Date.now() })
-              );
-            } catch {
-              // Ignore quota errors
-            }
-            return;
+        localStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(list));
+      } catch {
+        // Ignore storage quota errors if images are large
+      }
+    };
+
+    const cachedSocials = readCachedWithTtl<SocialChannel[]>(SOCIALS_CACHE_KEY);
+    const shouldFetchSocials = !cachedSocials || !cachedSocials.fresh;
+
+    const fallbackTimer = window.setTimeout(() => {
+      if (active) setLoading(false);
+    }, 3500);
+
+    fetchPublicCatalogFromFirestore(shouldFetchSocials)
+      .then(({ products, socials }) => {
+        if (!active) return;
+        setFirestoreSnap((prev) => ({
+          ...prev,
+          ...(products.length > 0 ? { products } : {}),
+          ...(socials && socials.length > 0 ? { socials } : {}),
+        }));
+        if (products.length > 0) {
+          persistProductsCache(products);
+        }
+        if (socials && socials.length > 0) {
+          try {
+            localStorage.setItem(
+              SOCIALS_CACHE_KEY,
+              JSON.stringify({ savedAt: Date.now(), data: socials })
+            );
+          } catch {
+            // Ignore storage quota errors
           }
         }
-      } catch (err) {
-        if (err instanceof Error && /429|quota|resource[-_ ]exhausted/i.test(err.message)) {
-          firestoreQuotaExceededRef.current = true;
+        window.clearTimeout(fallbackTimer);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) {
+          window.clearTimeout(fallbackTimer);
+          setLoading(false);
         }
-        // Fall through to dynamic fallback
-      }
-    }
+      });
 
-    try {
-      const { buildInitialWilayas, DEFAULT_DELIVERY_OFFICES: FALLBACK_OFFICES } = await import(
-        '../data/algeriaWilayas'
-      );
-      const localWilayas = buildInitialWilayas();
-      setFallbackStore((prev) => ({
-        ...prev,
-        offices: prev.offices.length > 0 ? prev.offices : FALLBACK_OFFICES,
-        wilayas: prev.wilayas.length > 0 ? prev.wilayas : localWilayas,
-      }));
-    } catch {
-      deliveryFetchedRef.current = false;
-    }
-  }, []);
-
-  const loadCatalog = useCallback(async (isManualRetry = false) => {
-    if (isManualRetry) {
-      catalogFreshInCacheRef.current = false;
-      firestoreQuotaExceededRef.current = false;
-      resetFirestorePublicCooldown();
-      setCatalogError(false);
-      setCatalogLoading(true);
-    } else if (catalogFreshInCacheRef.current) {
-      setCatalogLoading(false);
-      setCatalogError(false);
-      return;
-    }
-
-    try {
-      const catalog = await fetchStorefrontCatalogFromFirestore();
-      if (!mountedRef.current) return;
-
-      hasCachedProductsRef.current = catalog.products.length > 0;
-      setFirestoreSnap((prev) => ({
-        ...prev,
-        products: catalog.products,
-        ...(catalog.socials.length > 0 ? { socials: catalog.socials } : {}),
-      }));
-      setCatalogLoading(false);
-      setCatalogError(false);
-
-      if (catalog.products.length > 0) {
-        try {
-          for (const limit of [60, 24, 12, 6]) {
-            const slice = catalog.products.slice(0, limit);
-            const serializedV2 = JSON.stringify({
-              products: slice,
-              socials: catalog.socials,
-              cachedAt: Date.now(),
-            });
-            if (serializedV2.length <= 2_500_000) {
-              localStorage.setItem(CATALOG_CACHE_KEY, serializedV2);
-              catalogFreshInCacheRef.current = true;
-              break;
-            }
-          }
-        } catch {
-          // Ignore quota errors
-        }
-      } else {
-        try {
-          localStorage.removeItem(PRODUCTS_CACHE_KEY);
-          localStorage.removeItem(CATALOG_CACHE_KEY);
-        } catch {
-          // Ignore storage errors
-        }
-      }
-      return;
-    } catch (err) {
-      if (err instanceof Error && /429|quota|resource[-_ ]exhausted/i.test(err.message)) {
-        firestoreQuotaExceededRef.current = true;
-      }
-      // Fallback to Express JSON storage when running locally
-    }
-
-    try {
-      const res = await fetch('/api/store');
-      const ct = res.headers.get('content-type') || '';
-      if (res.ok && ct.includes('application/json')) {
-        const data = (await res.json()) as PublicStoreState | null;
-        if (mountedRef.current && data && Array.isArray(data.products)) {
-          hasCachedProductsRef.current = data.products.length > 0;
-          if (Array.isArray(data.wilayas) && data.wilayas.length > 0) {
-            deliveryFetchedRef.current = true;
-          }
+    fetch('/api/store')
+      .then((res) => {
+        const ct = res.headers.get('content-type') || '';
+        return res.ok && ct.includes('application/json') ? res.json() : null;
+      })
+      .then((data: PublicStoreState | null) => {
+        if (active && data && Array.isArray(data.products)) {
           setFallbackStore({
             products: data.products,
             offices: data.offices,
@@ -344,55 +220,71 @@ export function StorefrontApp() {
             municipalityOverrides: data.municipalityOverrides || [],
             socials: data.socials,
           });
-          setCatalogLoading(false);
-          setCatalogError(false);
-          return;
         }
-      }
-    } catch {
-      // Fall through to error state
-    }
+      })
+      .catch(() => {
+        // Fallback already initialized
+      });
 
-    if (mountedRef.current) {
-      setCatalogLoading(false);
-      if (!hasCachedProductsRef.current) {
-        setCatalogError(true);
-      }
-    }
-  }, [ensureDeliveryMetaLoaded]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    void loadCatalog(false);
     return () => {
-      mountedRef.current = false;
+      active = false;
+      window.clearTimeout(fallbackTimer);
     };
-  }, [loadCatalog]);
+  }, []);
 
-  // Load 69-wilaya delivery tariffs only after initial product catalog finishes or when shopper clicks delivery/cart
+  // Lazily sync delivery rates/wilayas from Firestore only when user opens Cart/Checkout (cached 10 min)
   useEffect(() => {
-    if (catalogLoading) return;
-    const el = deliverySectionRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
+    if (!drawerOpen) return;
+    const cachedDelivery = readCachedWithTtl<{
+      offices: DeliveryOffice[];
+      wilayas: WilayaData[];
+      municipalityOverrides: MunicipalityOverride[];
+    }>(DELIVERY_CACHE_KEY);
+    if (cachedDelivery?.fresh) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          void ensureDeliveryMetaLoaded();
-          observer.disconnect();
+    let active = true;
+    fetchDeliveryConfigFromFirestore()
+      .then((delivery) => {
+        if (!active) return;
+        setFirestoreSnap((prev) => ({
+          ...prev,
+          ...(delivery.offices.length > 0 ? { offices: delivery.offices } : {}),
+          ...(delivery.wilayas.length > 0 ? { wilayas: delivery.wilayas } : {}),
+          municipalityOverrides: delivery.municipalityOverrides,
+        }));
+        try {
+          localStorage.setItem(
+            DELIVERY_CACHE_KEY,
+            JSON.stringify({ savedAt: Date.now(), data: delivery })
+          );
+        } catch {
+          // Ignore storage quota errors
         }
-      },
-      { rootMargin: '450px 0px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [catalogLoading, ensureDeliveryMetaLoaded]);
+      })
+      .catch(() => {
+        // Bundled 69-wilaya data & fallback remain available immediately
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [drawerOpen]);
+
+  // Lock background page scroll on mobile while modal/drawer is open
+  useEffect(() => {
+    if (!drawerOpen && !justAdded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [drawerOpen, justAdded]);
 
   const store: PublicStoreState = useMemo(() => {
     return {
       products:
-        firestoreSnap.products !== undefined
-          ? firestoreSnap.products
+        (firestoreSnap.products?.length ?? 0) > 0
+          ? firestoreSnap.products!
           : fallbackStore.products,
       offices:
         (firestoreSnap.offices?.length ?? 0) > 0
@@ -423,16 +315,10 @@ export function StorefrontApp() {
 
   const filteredProducts = useMemo(() => {
     return store.products.filter((prod) => {
-      const matchSize =
-        selectedSizeFilter === 'الكل' || getProductSizeStock(prod, selectedSizeFilter) > 0;
+      const matchSize = selectedSizeFilter === 'الكل' || (prod.stock[selectedSizeFilter] ?? 0) > 0;
       return matchSize;
     });
   }, [store.products, selectedSizeFilter]);
-
-  const visibleProducts = useMemo(
-    () => filteredProducts.slice(0, visibleProductCount),
-    [filteredProducts, visibleProductCount]
-  );
 
   const cartTotalCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
@@ -447,11 +333,9 @@ export function StorefrontApp() {
   }, [cart, store.products]);
 
   const handleAddToCart = (product: Product, size: SizeKey, quantity: number, color?: string) => {
-    const cleanColor = color?.trim() || undefined;
-    const avail = getProductSizeStock(product, size, cleanColor);
+    const avail = product.stock?.[size] ?? 0;
     if (avail <= 0) return;
-
-    void ensureDeliveryMetaLoaded();
+    const cleanColor = color?.trim() || undefined;
 
     setCart((prev) => {
       const existingIdx = prev.findIndex(
@@ -519,16 +403,6 @@ export function StorefrontApp() {
     deliveryType: DeliveryType;
     addressNote: string;
   }): Promise<Order> => {
-    const cooldownRemaining = getOrderCooldownRemainingSeconds();
-    if (cooldownRemaining > 0) {
-      throw new Error(`يرجى الانتظار ${cooldownRemaining} ثانية قبل إرسال طلب جديد لتفادي التكرار`);
-    }
-
-    const normalizedPhone = normalizeAlgerianPhone(payload.customerPhone);
-    if (!isValidAlgerianMobile(normalizedPhone)) {
-      throw new Error('يرجى إدخال رقم هاتف صحيح');
-    }
-
     const wilaya = store.wilayas.find((w) => w.code === payload.wilayaCode);
     const office = store.offices.find((o) => o.id === payload.officeId && o.active);
     if (!wilaya || !office) {
@@ -542,21 +416,20 @@ export function StorefrontApp() {
       if (!prod) {
         throw new Error('أحد المنتجات في السلة لم يعد متوفراً');
       }
-      const avail = getProductSizeStock(prod, item.size, item.color);
+      const avail = prod.stock?.[item.size] ?? 0;
       if (avail < item.quantity) {
         throw new Error(
           `الكمية المطلوبة من "${prod.name}" (مقاس ${item.size}) تتجاوز المخزون المتوفر (${avail})`
         );
       }
-      const cleanUnitPrice = Math.max(0, Math.round(prod.price));
-      subtotal += cleanUnitPrice * item.quantity;
+      subtotal += prod.price * item.quantity;
       orderItems.push({
         productId: prod.id,
         productName: prod.name,
         size: item.size,
         ...(item.color ? { color: item.color } : {}),
         quantity: item.quantity,
-        unitPrice: cleanUnitPrice,
+        unitPrice: prod.price,
         image: prod.image.length <= 2048 ? prod.image : '',
       });
     }
@@ -565,32 +438,21 @@ export function StorefrontApp() {
       throw new Error('سلة المشتريات فارغة');
     }
 
-    const { fee: deliveryFee, available: deliveryAvailable, anyAvailable } = resolveDeliveryFee({
+    const { fee: deliveryFee } = resolveDeliveryFee({
       wilaya,
       municipality: payload.municipality,
       officeId: office.id,
       deliveryType: payload.deliveryType,
       overrides: store.municipalityOverrides,
     });
-    if (!deliveryAvailable) {
-      throw new Error(
-        anyAvailable
-          ? `عذراً، خدمة ${payload.deliveryType === 'home' ? 'التوصيل للمنزل' : 'الاستلام من المكتب'} غير متاحة حالياً في ولاية ${wilaya.nameAr} عبر مكتب ${office.name}`
-          : `عذراً، لا يوجد توصيل متاح إلى ولاية ${wilaya.nameAr} عبر مكتب ${office.name}`
-      );
-    }
 
-    const cleanSubtotal = Math.max(0, Math.round(subtotal));
-    const cleanDeliveryFee = Math.max(0, Math.round(deliveryFee));
-    const cleanTotal = cleanSubtotal + cleanDeliveryFee;
-
-    const { id: orderId, orderNumber } = generateOrderIdentifiers();
+    const now = Date.now();
     const orderObj: Order = {
-      id: orderId,
-      orderNumber,
-      createdAt: new Date().toISOString(),
+      id: `ord-${now}`,
+      orderNumber: `BB-${String(now).slice(-5)}`,
+      createdAt: new Date(now).toISOString(),
       customerName: payload.customerName,
-      customerPhone: normalizedPhone,
+      customerPhone: payload.customerPhone,
       wilayaCode: wilaya.code,
       wilayaName: wilaya.nameAr,
       municipality: payload.municipality,
@@ -599,21 +461,20 @@ export function StorefrontApp() {
       deliveryType: payload.deliveryType,
       addressNote: payload.addressNote || '',
       items: orderItems,
-      subtotal: cleanSubtotal,
-      deliveryFee: cleanDeliveryFee,
-      total: cleanTotal,
+      subtotal,
+      deliveryFee,
+      total: subtotal + deliveryFee,
       status: 'new',
     };
 
-    let firestoreError: unknown = null;
+    let firestoreErrorMessage = '';
     try {
       const savedOrder = await createOrderInFirestore(orderObj);
-      recordOrderSubmissionTimestamp();
       setCart([]);
       return savedOrder;
     } catch (err) {
-      firestoreError = err;
-      // Fallback to Express JSON storage only when /api/orders JSON endpoint is mounted
+      firestoreErrorMessage =
+        err instanceof Error ? err.message : 'تعذر تسجيل الطلب في قاعدة البيانات';
     }
 
     const res = await fetch('/api/orders', {
@@ -621,18 +482,13 @@ export function StorefrontApp() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...payload,
-        customerPhone: normalizedPhone,
         items: cart,
       }),
     });
 
-    const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) {
-      throw new Error(
-        firestoreError instanceof Error
-          ? 'يرجى التواصل معنا عبر الإنستقرام لاستقبال طلبك'
-          : 'يرجى التواصل معنا عبر الإنستقرام لاستقبال طلبك'
-      );
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(firestoreErrorMessage || 'تعذر تأكيد الطلب، يرجى المحاولة مرة أخرى');
     }
 
     const data = (await res.json()) as {
@@ -642,13 +498,12 @@ export function StorefrontApp() {
     };
 
     if (!res.ok || !data.order) {
-      throw new Error(data.error || 'يرجى التواصل معنا عبر الإنستقرام لاستقبال طلبك');
+      throw new Error(data.error || firestoreErrorMessage || 'تعذر تأكيد الطلب');
     }
 
     if (data.store) {
       setFallbackStore(data.store);
     }
-    recordOrderSubmissionTimestamp();
     setCart([]);
     return data.order;
   };
@@ -657,11 +512,6 @@ export function StorefrontApp() {
     () => store.socials.filter((s) => s.active),
     [store.socials]
   );
-
-  const instagramUrl = useMemo(() => {
-    const ig = activeSocials.find((s) => s.platform === 'instagram' && s.url);
-    return ig?.url || 'https://instagram.com/bahii_boutique';
-  }, [activeSocials]);
 
   return (
     <div id="top" className="min-h-screen flex flex-col bg-[#F6F6F4] text-[#141518] overflow-x-hidden">
@@ -683,13 +533,6 @@ export function StorefrontApp() {
               التشكيلة
             </a>
             <a
-              href="#delivery"
-              onClick={() => void ensureDeliveryMetaLoaded()}
-              className="hover:text-[#141518] transition-colors whitespace-nowrap shrink-0"
-            >
-              أسعار التوصيل
-            </a>
-            <a
               href="#contact"
               className="hover:text-[#141518] transition-colors whitespace-nowrap shrink-0"
             >
@@ -698,21 +541,13 @@ export function StorefrontApp() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href="#delivery"
-              onClick={() => void ensureDeliveryMetaLoaded()}
-              className="md:hidden rounded-lg border border-black/12 bg-white px-2.5 py-2 text-[11px] font-semibold text-[#141518] whitespace-nowrap"
-            >
-              التوصيل
-            </a>
             <button
               type="button"
               onClick={() => {
-                void ensureDeliveryMetaLoaded();
                 setDrawerInitialView('cart');
                 setDrawerOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 sm:gap-2 rounded-lg bg-[#141518] px-3 sm:px-4 py-2 sm:py-2.5 text-xs font-semibold text-white hover:bg-[#272930] transition-colors whitespace-nowrap shrink-0"
+              className="touch-manipulation inline-flex items-center gap-1.5 sm:gap-2 rounded-lg bg-[#141518] px-3 sm:px-4 py-2 sm:py-2.5 text-xs font-semibold text-white hover:bg-[#272930] transition-colors whitespace-nowrap shrink-0"
             >
               <ShoppingBag className="h-4 w-4 shrink-0" />
               <span>السلة</span>
@@ -756,13 +591,12 @@ export function StorefrontApp() {
               </div>
             </div>
 
-            <div className="lg:col-span-6 rounded-2xl overflow-hidden bg-white border border-black/8 flex items-center justify-center p-2 sm:p-4 min-h-[230px] sm:min-h-[320px] lg:min-h-[460px]">
+            <div className="lg:col-span-6 rounded-2xl overflow-hidden bg-[#ECECE8] min-h-[230px] sm:min-h-[320px] lg:min-h-[460px]">
               <img
-                src="/assets/aistudio/943984674_1603644368186648_6452186680615709640_n_7ec1d1fd.jpg"
-                alt="باهي بوتيك — Bahi Boutique Couture & Menswear"
-                fetchPriority="high"
-                decoding="async"
-                className="h-full w-full object-contain"
+                src="/src/assets/images/hero_bahi_menswear_1796152829256.jpg"
+                alt="تشكيلة باهي بوتيك للأزياء الرجالية العصرية"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
               />
             </div>
           </div>
@@ -801,10 +635,7 @@ export function StorefrontApp() {
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1 p-1 bg-[#EAEAE6] rounded-lg w-full md:w-auto">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedSizeFilter('الكل');
-                    setVisibleProductCount(24);
-                  }}
+                  onClick={() => setSelectedSizeFilter('الكل')}
                   className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     selectedSizeFilter === 'الكل'
                       ? 'bg-white text-[#141518] shadow-xs'
@@ -817,10 +648,7 @@ export function StorefrontApp() {
                   <button
                     key={s}
                     type="button"
-                    onClick={() => {
-                      setSelectedSizeFilter(s);
-                      setVisibleProductCount(24);
-                    }}
+                    onClick={() => setSelectedSizeFilter(s)}
                     className={`px-2.5 py-1.5 text-xs font-bold font-display rounded-md transition-colors whitespace-nowrap shrink-0 ${
                       selectedSizeFilter === s
                         ? 'bg-white text-[#141518] shadow-xs'
@@ -834,99 +662,42 @@ export function StorefrontApp() {
             </div>
           </div>
 
-          {catalogLoading && filteredProducts.length === 0 ? (
-            <div className="space-y-4">
-              <p className="text-xs font-medium text-[#5C5E64]">جاري تحميل التشكيلة...</p>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-7">
-                {[0, 1, 2].map((idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-2xl bg-white border border-black/8 overflow-hidden animate-pulse"
-                  >
-                    <div className="aspect-[3/4] bg-[#EAEAE6]" />
-                    <div className="p-4 sm:p-5 space-y-3">
-                      <div className="h-4 w-2/3 rounded bg-[#EAEAE6]" />
-                      <div className="h-3 w-1/3 rounded bg-[#EAEAE6]" />
-                      <div className="h-9 w-full rounded-lg bg-[#EAEAE6]" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : catalogError && store.products.length === 0 ? (
-            <div className="rounded-2xl bg-white border border-black/8 py-14 text-center space-y-3 px-4">
-              <p className="text-base font-semibold text-[#141518]">
-                تعذر تحميل المنتجات حالياً، يرجى التحقق من الاتصال
-              </p>
-              <button
-                type="button"
-                onClick={() => void loadCatalog(true)}
-                className="rounded-lg bg-[#141518] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#272930] transition-colors cursor-pointer"
-              >
-                إعادة المحاولة
-              </button>
+          {loading ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-7">
+              {[1, 2, 3].map((n) => (
+                <div
+                  key={n}
+                  className="h-[440px] rounded-xl bg-white border border-black/8 animate-pulse"
+                />
+              ))}
             </div>
           ) : filteredProducts.length === 0 ? (
             <div className="rounded-2xl bg-white border border-black/8 py-14 text-center space-y-3 px-4">
               <p className="text-base font-semibold text-[#141518]">
-                {store.products.length > 0
-                  ? 'لا توجد قطع مطابقة للتصفية الحالية'
-                  : 'لا توجد قطع متاحة حالياً'}
+                لا توجد قطع مطابقة للتصفية الحالية
               </p>
-              {store.products.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedSizeFilter('الكل');
-                  }}
-                  className="rounded-lg bg-[#141518] px-5 py-2 text-xs font-semibold text-white cursor-pointer"
-                >
-                  عرض جميع القطع
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void loadCatalog(true)}
-                  className="rounded-lg bg-[#141518] px-5 py-2 text-xs font-semibold text-white cursor-pointer"
-                >
-                  تحديث التشكيلة
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSizeFilter('الكل');
+                }}
+                className="rounded-lg bg-[#141518] px-5 py-2 text-xs font-semibold text-white"
+              >
+                عرض جميع القطع
+              </button>
             </div>
           ) : (
-            <div className="space-y-8">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-7">
-                {visibleProducts.map((product, idx) => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                    onAddToCart={handleAddToCart}
-                    prioritizeImage={idx < 3}
-                  />
-                ))}
-              </div>
-              {filteredProducts.length > visibleProductCount && (
-                <div className="flex justify-center">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleProductCount((c) => c + 24)}
-                    className="rounded-lg border border-black/15 bg-white px-6 py-3 text-xs sm:text-sm font-bold text-[#141518] hover:bg-[#FAF9F7] transition-colors cursor-pointer"
-                  >
-                    عرض المزيد ({filteredProducts.length - visibleProductCount} قطعة متبقية)
-                  </button>
-                </div>
-              )}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-7">
+              {filteredProducts.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  onAddToCart={handleAddToCart}
+                />
+              ))}
             </div>
           )}
         </section>
-
-        <div ref={deliverySectionRef}>
-          <DeliveryEstimatorSection
-            wilayas={store.wilayas}
-            offices={store.offices}
-            overrides={store.municipalityOverrides}
-          />
-        </div>
       </main>
 
       <footer id="contact" className="bg-[#121316] text-white border-t border-white/10">
@@ -992,9 +763,6 @@ export function StorefrontApp() {
               <a href="#collection" className="hover:text-white transition-colors">
                 التشكيلة
               </a>
-              <a href="#delivery" className="hover:text-white transition-colors">
-                التوصيل
-              </a>
               <a href="#contact" className="hover:text-white transition-colors">
                 تواصل معنا
               </a>
@@ -1009,31 +777,25 @@ export function StorefrontApp() {
         cartSubtotal={cartSubtotal}
         onContinueShopping={() => setJustAdded(null)}
         onBuyNow={() => {
-          void ensureDeliveryMetaLoaded();
           setJustAdded(null);
           setDrawerInitialView('checkout');
           setDrawerOpen(true);
         }}
       />
 
-      {drawerOpen && (
-        <Suspense fallback={null}>
-          <CheckoutDrawer
-            isOpen={drawerOpen}
-            initialView={drawerInitialView}
-            cart={cart}
-            products={store.products}
-            wilayas={store.wilayas}
-            offices={store.offices}
-            overrides={store.municipalityOverrides}
-            instagramUrl={instagramUrl}
-            onClose={() => setDrawerOpen(false)}
-            onUpdateQuantity={handleUpdateCartQuantity}
-            onRemoveItem={handleRemoveCartItem}
-            onPlaceOrder={handlePlaceOrder}
-          />
-        </Suspense>
-      )}
+      <CheckoutDrawer
+        isOpen={drawerOpen}
+        initialView={drawerInitialView}
+        cart={cart}
+        products={store.products}
+        wilayas={store.wilayas}
+        offices={store.offices}
+        overrides={store.municipalityOverrides}
+        onClose={() => setDrawerOpen(false)}
+        onUpdateQuantity={handleUpdateCartQuantity}
+        onRemoveItem={handleRemoveCartItem}
+        onPlaceOrder={handlePlaceOrder}
+      />
     </div>
   );
 }

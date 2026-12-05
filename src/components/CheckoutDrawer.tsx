@@ -3,7 +3,6 @@ import {
   Building2,
   CheckCircle2,
   Home,
-  Instagram,
   Minus,
   Plus,
   ShoppingBag,
@@ -20,15 +19,7 @@ import type {
   SizeKey,
   WilayaData,
 } from '../types/store';
-import {
-  formatDzd,
-  getOrderCooldownRemainingSeconds,
-  getProductSizeStock,
-  getWilayaDeliveryAvailability,
-  isValidAlgerianMobile,
-  normalizeAlgerianPhone,
-  resolveDeliveryFee,
-} from '../utils/delivery';
+import { formatDzd, resolveDeliveryFee } from '../utils/delivery';
 
 interface CheckoutDrawerProps {
   isOpen: boolean;
@@ -38,7 +29,6 @@ interface CheckoutDrawerProps {
   wilayas: WilayaData[];
   offices: DeliveryOffice[];
   overrides: MunicipalityOverride[];
-  instagramUrl?: string;
   onClose: () => void;
   onUpdateQuantity: (productId: string, size: SizeKey, quantity: number, color?: string) => void;
   onRemoveItem: (productId: string, size: SizeKey, color?: string) => void;
@@ -61,7 +51,6 @@ export function CheckoutDrawer({
   wilayas,
   offices,
   overrides,
-  instagramUrl,
   onClose,
   onUpdateQuantity,
   onRemoveItem,
@@ -164,21 +153,7 @@ export function CheckoutDrawer({
   const effectiveOfficeId =
     activeOffices.find((o) => o.id === officeId)?.id || activeOffices[0]?.id || 'worldexpress';
 
-  const { anyAvailable, homeAvailable, deskAvailable } = getWilayaDeliveryAvailability(
-    selectedWilaya,
-    effectiveOfficeId
-  );
-
-  useEffect(() => {
-    if (!anyAvailable) return;
-    if (deliveryType === 'home' && !homeAvailable && deskAvailable) {
-      setDeliveryType('desk');
-    } else if (deliveryType === 'desk' && !deskAvailable && homeAvailable) {
-      setDeliveryType('home');
-    }
-  }, [anyAvailable, homeAvailable, deskAvailable, deliveryType]);
-
-  const { fee: deliveryFee, isOverride, available: isDeliveryAvailable } = resolveDeliveryFee({
+  const { fee: deliveryFee, isOverride } = resolveDeliveryFee({
     wilaya: selectedWilaya,
     municipality: effectiveMunicipality,
     officeId: effectiveOfficeId,
@@ -209,36 +184,18 @@ export function CheckoutDrawer({
   const submitOrder = async () => {
     setErrorMsg('');
 
-    const cooldownRemaining = getOrderCooldownRemainingSeconds();
-    if (cooldownRemaining > 0) {
-      setErrorMsg(`يرجى الانتظار ${cooldownRemaining} ثانية قبل إرسال طلب جديد لتفادي التكرار`);
-      scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-
     if (!customerName.trim()) {
       setErrorMsg('يرجى إدخال الاسم الكامل');
       scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-
-    const normalizedPhone = normalizeAlgerianPhone(customerPhone);
-    if (!isValidAlgerianMobile(normalizedPhone)) {
-      setErrorMsg('يرجى إدخال رقم هاتف صحيح');
+    if (customerPhone.trim().length < 9) {
+      setErrorMsg('يرجى إدخال رقم هاتف جزائري صحيح (9 أرقام على الأقل)');
       scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     if (!effectiveMunicipality) {
       setErrorMsg('يرجى اختيار أو كتابة اسم البلدية');
-      scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (!anyAvailable || !isDeliveryAvailable) {
-      setErrorMsg(
-        anyAvailable
-          ? `عذراً، طريقة الاستلام (${deliveryType === 'home' ? 'للمنزل' : 'من المكتب'}) غير متاحة حالياً لولاية ${selectedWilaya?.nameAr || ''}`
-          : `عذراً، لا يوجد توصيل متاح إلى ولاية ${selectedWilaya?.nameAr || ''} عبر هذا المكتب حالياً`
-      );
       scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -251,7 +208,7 @@ export function CheckoutDrawer({
     try {
       const order = await onPlaceOrder({
         customerName: customerName.trim(),
-        customerPhone: normalizedPhone,
+        customerPhone: customerPhone.trim(),
         wilayaCode: selectedWilaya.code,
         municipality: effectiveMunicipality,
         officeId: effectiveOfficeId,
@@ -265,11 +222,7 @@ export function CheckoutDrawer({
       setAddressNote('');
       scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error && err.message
-          ? err.message
-          : 'يرجى التواصل معنا عبر الإنستقرام لاستقبال طلبك'
-      );
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تسجيل الطلب، يرجى المحاولة مجدداً');
       scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSubmitting(false);
@@ -278,13 +231,16 @@ export function CheckoutDrawer({
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="سلة المشتريات وإتمام الطلب"
     >
-      <div className="flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-black/10 px-4 sm:px-6 py-4">
+      <div className="flex h-dvh max-h-dvh w-full max-w-xl flex-col bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-black/10 px-4 sm:px-6 py-3.5 sm:py-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <ShoppingBag className="h-5 w-5 text-[#141518] shrink-0" />
             <h2 className="text-base sm:text-lg font-bold text-[#141518] truncate">
@@ -299,13 +255,16 @@ export function CheckoutDrawer({
             type="button"
             onClick={onClose}
             aria-label="إغلاق السلة"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-[#5C5E64] hover:bg-black/5 transition-colors shrink-0"
+            className="touch-manipulation flex h-10 w-10 items-center justify-center rounded-lg text-[#5C5E64] hover:bg-black/5 transition-colors shrink-0"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div ref={scrollBodyRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5 sm:space-y-6">
+        <div
+          ref={scrollBodyRef}
+          className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 sm:py-5 space-y-5 sm:space-y-6"
+        >
           {step === 'receipt' && confirmedOrder ? (
             <div className="space-y-6 py-4">
               <div className="rounded-2xl bg-[#F2F7F4] border border-[#1E6F4E]/25 p-6 text-center space-y-3">
@@ -409,7 +368,7 @@ export function CheckoutDrawer({
                 </div>
                 <div className="divide-y divide-black/8 border border-black/8 rounded-xl bg-[#FAF9F7]">
                   {cartDetails.map((item) => {
-                    const maxAvail = getProductSizeStock(item.product, item.size, item.color);
+                    const maxAvail = item.product.stock?.[item.size] ?? 0;
                     return (
                       <div
                         key={`${item.productId}-${item.size}-${item.color || ''}`}
@@ -419,7 +378,7 @@ export function CheckoutDrawer({
                           src={item.product.image}
                           alt={item.product.name}
                           referrerPolicy="no-referrer"
-                          className="h-14 w-14 sm:h-16 sm:w-16 rounded-lg object-contain bg-white border border-black/6 shrink-0"
+                          className="h-14 w-14 sm:h-16 sm:w-16 rounded-lg object-cover bg-[#ECECE8] shrink-0"
                         />
                         <div className="min-w-0 flex-1 space-y-1">
                           <p className="text-sm font-semibold text-[#141518] truncate">{item.product.name}</p>
@@ -487,21 +446,8 @@ export function CheckoutDrawer({
                   <h3 className="text-sm font-bold text-[#141518]">بيانات التوصيل والاستلام</h3>
 
                   {errorMsg && (
-                    <div className="rounded-lg bg-[#FDF2F2] border border-[#C53030]/25 px-3.5 py-2.5 text-xs font-semibold text-[#9B1C1C] space-y-2">
-                      <p>{errorMsg}</p>
-                      {errorMsg.includes('الإنستقرام') &&
-                        instagramUrl &&
-                        /^https?:\/\//i.test(instagramUrl) && (
-                          <a
-                            href={instagramUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-md bg-[#141518] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#272930]"
-                          >
-                            <Instagram className="h-3.5 w-3.5 text-[#E4BE8D]" />
-                            <span>التواصل عبر الإنستقرام</span>
-                          </a>
-                        )}
+                    <div className="rounded-lg bg-[#FDF2F2] border border-[#C53030]/25 px-3.5 py-2.5 text-xs font-semibold text-[#9B1C1C]">
+                      {errorMsg}
                     </div>
                   )}
 
@@ -510,10 +456,11 @@ export function CheckoutDrawer({
                       <span className="text-xs font-semibold text-[#3C3E44]">الاسم الكامل *</span>
                       <input
                         type="text"
+                        autoComplete="name"
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
                         placeholder="مثال: محمد أمين"
-                        className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
+                        className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-base sm:text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
                       />
                     </label>
 
@@ -523,12 +470,11 @@ export function CheckoutDrawer({
                         type="tel"
                         inputMode="tel"
                         autoComplete="tel"
-                        maxLength={20}
                         dir="ltr"
                         value={customerPhone}
                         onChange={(e) => setCustomerPhone(e.target.value)}
                         placeholder="0557154487"
-                        className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-sm text-left font-mono-num text-[#141518] focus:border-[#141518] focus:outline-none"
+                        className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-base sm:text-sm text-left font-mono-num text-[#141518] focus:border-[#141518] focus:outline-none"
                       />
                     </label>
                   </div>
@@ -540,32 +486,29 @@ export function CheckoutDrawer({
                         type="text"
                         value={wilayaSearch}
                         onChange={(e) => setWilayaSearch(e.target.value)}
-                        placeholder="بحث بالاسم أو الرقم..."
-                        className="h-9 sm:h-8 w-full sm:w-44 rounded-md border border-black/12 bg-white px-2.5 text-xs focus:border-[#141518] focus:outline-none"
+                        placeholder="ابحث عن الولاية بالاسم أو الرقم..."
+                        className="h-10 sm:h-8 w-full sm:w-52 rounded-md border border-black/12 bg-white px-2.5 text-base sm:text-xs focus:border-[#141518] focus:outline-none"
                       />
                     </div>
                     <select
                       value={selectedWilaya?.code || ''}
                       onChange={(e) => handleWilayaSelect(e.target.value)}
-                      className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
+                      className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-base sm:text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
                     >
-                      {wilayas.length === 0 ? (
-                        <option value="">جاري تحميل الولايات...</option>
-                      ) : (
-                        filteredWilayas.map((w) => {
-                          const avail = getWilayaDeliveryAvailability(w, effectiveOfficeId);
-                          let suffix = '';
-                          if (!avail.anyAvailable) suffix = ' — لا يوجد توصيل';
-                          else if (!avail.deskAvailable) suffix = ' — منزل فقط';
-                          else if (!avail.homeAvailable) suffix = ' — مكتب فقط';
-                          return (
-                            <option key={w.code} value={w.code}>
-                              {w.code} — {w.nameAr} ({w.nameFr})
-                              {suffix}
-                            </option>
-                          );
-                        })
-                      )}
+                      {filteredWilayas.map((w) => {
+                        const rate = resolveDeliveryFee({
+                          wilaya: w,
+                          municipality: w.municipalities[0] || '',
+                          officeId: effectiveOfficeId,
+                          deliveryType,
+                          overrides,
+                        }).fee;
+                        return (
+                          <option key={w.code} value={w.code}>
+                            {w.code} — {w.nameAr} ({rate} د.ج)
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
 
@@ -575,10 +518,10 @@ export function CheckoutDrawer({
                       <select
                         value={municipalitySelect}
                         onChange={(e) => setMunicipalitySelect(e.target.value)}
-                        className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
+                        className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-base sm:text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
                       >
-                        {(selectedWilaya?.municipalities || []).map((m, idx) => (
-                          <option key={`${m}-${idx}`} value={m}>
+                        {(selectedWilaya?.municipalities || []).map((m) => (
+                          <option key={m} value={m}>
                             {m}
                           </option>
                         ))}
@@ -591,7 +534,7 @@ export function CheckoutDrawer({
                         value={customMunicipality}
                         onChange={(e) => setCustomMunicipality(e.target.value)}
                         placeholder="اكتب اسم البلدية..."
-                        className="w-full h-11 rounded-lg border border-black/15 bg-white px-3 text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
+                        className="w-full h-11 rounded-lg border border-black/15 bg-white px-3 text-base sm:text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
                       />
                     )}
                   </div>
@@ -601,7 +544,7 @@ export function CheckoutDrawer({
                     <select
                       value={effectiveOfficeId}
                       onChange={(e) => setOfficeId(e.target.value)}
-                      className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
+                      className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-base sm:text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
                     >
                       {activeOffices.map((o) => (
                         <option key={o.id} value={o.id}>
@@ -612,66 +555,55 @@ export function CheckoutDrawer({
                   </label>
 
                   <div className="space-y-1.5">
-                    <span className="block text-xs font-semibold text-[#3C3E44]">طريقة الاستلام *</span>
-                    {!anyAvailable ? (
-                      <div className="rounded-xl border border-[#C53030]/30 bg-[#FDF2F2] px-3.5 py-3 text-xs font-semibold text-[#9B1C1C]">
-                        عذراً، لا يوجد توصيل حالياً إلى ولاية {selectedWilaya?.nameAr} عبر هذا المكتب.
-                        يرجى اختيار ولاية أخرى أو تجربة مكتب توصيل آخر.
-                      </div>
-                    ) : (
-                      <>
-                        <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-                          <button
-                            type="button"
-                            disabled={!homeAvailable}
-                            onClick={() => setDeliveryType('home')}
-                            className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1.5 sm:gap-2 rounded-xl border p-3 sm:p-3.5 text-right transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
-                              deliveryType === 'home' && homeAvailable
-                                ? 'border-[#141518] bg-[#141518] text-white'
-                                : 'border-black/14 bg-[#F9F9F7] text-[#141518] hover:border-black/30'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 sm:gap-2">
-                              <Home className="h-4 w-4 shrink-0" />
-                              <span className="text-xs font-semibold">توصيل للمنزل</span>
-                            </div>
-                            <span className="font-mono-num text-xs font-bold">
-                              {homeAvailable ? formatDzd(homeOptionFee) : 'غير متاح'}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={!deskAvailable}
-                            onClick={() => setDeliveryType('desk')}
-                            className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1.5 sm:gap-2 rounded-xl border p-3 sm:p-3.5 text-right transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
-                              deliveryType === 'desk' && deskAvailable
-                                ? 'border-[#141518] bg-[#141518] text-white'
-                                : 'border-black/14 bg-[#F9F9F7] text-[#141518] hover:border-black/30'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 sm:gap-2">
-                              <Building2 className="h-4 w-4 shrink-0" />
-                              <span className="text-xs font-semibold">استلام من المكتب</span>
-                            </div>
-                            <span className="font-mono-num text-xs font-bold">
-                              {deskAvailable ? formatDzd(deskOptionFee) : 'غير متاح'}
-                            </span>
-                          </button>
+                    <span className="block text-xs font-semibold text-[#3C3E44]">طريقة الاستلام وسعر التوصيل *</span>
+                    <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setDeliveryType('home')}
+                        className={`touch-manipulation flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1.5 sm:gap-2 rounded-xl border p-3 sm:p-3.5 text-right transition-colors ${
+                          deliveryType === 'home'
+                            ? 'border-[#141518] bg-[#141518] text-white'
+                            : 'border-black/14 bg-[#F9F9F7] text-[#141518] hover:border-black/30'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 sm:gap-2">
+                          <Home className="h-4 w-4 shrink-0" />
+                          <span className="text-xs font-semibold">توصيل للمنزل</span>
                         </div>
-                        {(!homeAvailable || !deskAvailable) && (
-                          <p className="text-[11px] text-[#946B3B] font-semibold">
-                            {!deskAvailable
-                              ? 'ملاحظة: خدمة الاستلام من المكتب غير متوفرة حالياً في هذه الولاية؛ يتوفر التوصيل للمنزل فقط.'
-                              : 'ملاحظة: التوصيل للمنزل غير متوفر حالياً في هذه الولاية؛ يتوفر الاستلام من المكتب فقط.'}
-                          </p>
-                        )}
-                        {isOverride && (
-                          <p className="text-xs text-[#946B3B]">
-                            تم تطبيق تعريفة التوصيل المخصصة لبلدية {effectiveMunicipality}.
-                          </p>
-                        )}
-                      </>
+                        <span className="font-mono-num text-xs font-bold">{formatDzd(homeOptionFee)}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setDeliveryType('desk')}
+                        className={`touch-manipulation flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1.5 sm:gap-2 rounded-xl border p-3 sm:p-3.5 text-right transition-colors ${
+                          deliveryType === 'desk'
+                            ? 'border-[#141518] bg-[#141518] text-white'
+                            : 'border-black/14 bg-[#F9F9F7] text-[#141518] hover:border-black/30'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 sm:gap-2">
+                          <Building2 className="h-4 w-4 shrink-0" />
+                          <span className="text-xs font-semibold">استلام من المكتب</span>
+                        </div>
+                        <span className="font-mono-num text-xs font-bold">{formatDzd(deskOptionFee)}</span>
+                      </button>
+                    </div>
+                    {selectedWilaya && (
+                      <div className="rounded-lg bg-[#141518] text-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-white/80">
+                          {selectedWilaya.code} {selectedWilaya.nameAr}
+                          {effectiveMunicipality ? ` · ${effectiveMunicipality}` : ''}
+                        </span>
+                        <span className="font-mono-num font-bold text-[#E4BE8D]">
+                          المكتب: {formatDzd(deskOptionFee)} · المنزل: {formatDzd(homeOptionFee)}
+                        </span>
+                      </div>
+                    )}
+                    {isOverride && (
+                      <p className="text-xs text-[#946B3B]">
+                        تم تطبيق تعريفة التوصيل المخصصة لبلدية {effectiveMunicipality}.
+                      </p>
                     )}
                   </div>
 
@@ -682,7 +614,7 @@ export function CheckoutDrawer({
                       value={addressNote}
                       onChange={(e) => setAddressNote(e.target.value)}
                       placeholder="الحي، الشارع أو وقت الاتصال المفضل..."
-                      className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
+                      className="w-full h-11 rounded-lg border border-black/15 bg-[#F9F9F7] px-3 text-base sm:text-sm text-[#141518] focus:border-[#141518] focus:outline-none"
                     />
                   </label>
                 </div>
@@ -692,7 +624,7 @@ export function CheckoutDrawer({
         </div>
 
         {step !== 'receipt' && cartDetails.length > 0 && (
-          <div className="border-t border-black/10 bg-[#FAF9F7] px-4 sm:px-6 py-4 space-y-3">
+          <div className="border-t border-black/10 bg-[#FAF9F7] px-4 sm:px-6 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3 shrink-0">
             <div className="space-y-1.5 text-sm">
               <div className="flex justify-between text-[#5C5E64]">
                 <span>مجموع المنتجات:</span>
@@ -703,13 +635,7 @@ export function CheckoutDrawer({
                   <span>
                     التوصيل ({selectedWilaya?.nameAr} — {deliveryType === 'home' ? 'للمنزل' : 'للمكتب'}):
                   </span>
-                  <span
-                    className={`font-mono-num font-semibold ${
-                      isDeliveryAvailable ? 'text-[#141518]' : 'text-[#9B1C1C]'
-                    }`}
-                  >
-                    {isDeliveryAvailable ? formatDzd(deliveryFee) : 'لا يوجد توصيل'}
-                  </span>
+                  <span className="font-mono-num font-semibold text-[#141518]">{formatDzd(deliveryFee)}</span>
                 </div>
               )}
               <div className="flex justify-between text-base font-bold text-[#141518] pt-1 border-t border-black/8">
@@ -725,14 +651,14 @@ export function CheckoutDrawer({
                 <button
                   type="button"
                   onClick={() => setStep('checkout')}
-                  className="min-h-[44px] rounded-lg bg-[#141518] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#272930] transition-colors"
+                  className="touch-manipulation min-h-[44px] rounded-lg bg-[#141518] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#272930] transition-colors"
                 >
                   شراء الآن
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="min-h-[44px] rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-semibold text-[#141518] hover:bg-[#F6F6F4] transition-colors"
+                  className="touch-manipulation min-h-[44px] rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-semibold text-[#141518] hover:bg-[#F6F6F4] transition-colors"
                 >
                   متابعة التسوق
                 </button>
@@ -741,14 +667,10 @@ export function CheckoutDrawer({
               <button
                 type="button"
                 onClick={submitOrder}
-                disabled={submitting || !isDeliveryAvailable}
-                className="w-full min-h-[46px] rounded-lg bg-[#141518] px-5 py-3 text-sm font-semibold text-white hover:bg-[#272930] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                disabled={submitting}
+                className="touch-manipulation w-full min-h-[46px] rounded-lg bg-[#141518] px-5 py-3 text-sm font-semibold text-white hover:bg-[#272930] disabled:opacity-60 transition-colors cursor-pointer"
               >
-                {!isDeliveryAvailable
-                  ? 'التوصيل غير متاح لهذه الولاية'
-                  : submitting
-                    ? 'جاري تسجيل الطلب...'
-                    : 'تأكيد الطلب — الدفع عند الاستلام'}
+                {submitting ? 'جاري تسجيل الطلب...' : 'تأكيد الطلب — الدفع عند الاستلام'}
               </button>
             )}
           </div>

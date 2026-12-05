@@ -11,7 +11,6 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import { CartChoiceModal } from '../components/CartChoiceModal';
-import { DeliveryEstimatorSection } from '../components/DeliveryEstimatorSection';
 import { ProductCard } from '../components/ProductCard';
 import { DEFAULT_DELIVERY_OFFICES, DEFAULT_SOCIALS } from '../data/storeDefaults';
 import {
@@ -51,7 +50,7 @@ const PRODUCTS_CACHE_KEY = 'bahi_boutique_products_v1';
 const CATALOG_CACHE_KEY = 'bahi_boutique_catalog_cache_v2';
 const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
 const DELIVERY_CACHE_KEY = 'bahi_boutique_delivery_cache_v1';
-const DELIVERY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const DELIVERY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 interface PublicStoreState {
   products: Product[];
@@ -137,21 +136,6 @@ export function StorefrontApp() {
           }
         }
       }
-
-      const cachedMetaRaw = localStorage.getItem(DELIVERY_CACHE_KEY);
-      if (cachedMetaRaw) {
-        const parsedMeta = JSON.parse(cachedMetaRaw) as {
-          offices?: DeliveryOffice[];
-          wilayas?: WilayaData[];
-          municipalityOverrides?: MunicipalityOverride[];
-          cachedAt?: number;
-        };
-        if (parsedMeta && Array.isArray(parsedMeta.wilayas) && parsedMeta.wilayas.length > 0) {
-          snap.offices = parsedMeta.offices;
-          snap.wilayas = parsedMeta.wilayas;
-          snap.municipalityOverrides = parsedMeta.municipalityOverrides || [];
-        }
-      }
     } catch {
       // Ignore storage read errors
     }
@@ -183,7 +167,6 @@ export function StorefrontApp() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerInitialView, setDrawerInitialView] = useState<'cart' | 'checkout'>('cart');
 
-  const deliverySectionRef = useRef<HTMLDivElement | null>(null);
   const deliveryFetchedRef = useRef(false);
   const firestoreQuotaExceededRef = useRef(false);
   const mountedRef = useRef(true);
@@ -359,7 +342,7 @@ export function StorefrontApp() {
         setCatalogError(true);
       }
     }
-  }, [ensureDeliveryMetaLoaded]);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -368,25 +351,6 @@ export function StorefrontApp() {
       mountedRef.current = false;
     };
   }, [loadCatalog]);
-
-  // Load 69-wilaya delivery tariffs only after initial product catalog finishes or when shopper clicks delivery/cart
-  useEffect(() => {
-    if (catalogLoading) return;
-    const el = deliverySectionRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          void ensureDeliveryMetaLoaded();
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '450px 0px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [catalogLoading, ensureDeliveryMetaLoaded]);
 
   const store: PublicStoreState = useMemo(() => {
     return {
@@ -450,8 +414,6 @@ export function StorefrontApp() {
     const cleanColor = color?.trim() || undefined;
     const avail = getProductSizeStock(product, size, cleanColor);
     if (avail <= 0) return;
-
-    void ensureDeliveryMetaLoaded();
 
     setCart((prev) => {
       const existingIdx = prev.findIndex(
@@ -683,13 +645,6 @@ export function StorefrontApp() {
               التشكيلة
             </a>
             <a
-              href="#delivery"
-              onClick={() => void ensureDeliveryMetaLoaded()}
-              className="hover:text-[#141518] transition-colors whitespace-nowrap shrink-0"
-            >
-              أسعار التوصيل
-            </a>
-            <a
               href="#contact"
               className="hover:text-[#141518] transition-colors whitespace-nowrap shrink-0"
             >
@@ -698,17 +653,9 @@ export function StorefrontApp() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href="#delivery"
-              onClick={() => void ensureDeliveryMetaLoaded()}
-              className="md:hidden rounded-lg border border-black/12 bg-white px-2.5 py-2 text-[11px] font-semibold text-[#141518] whitespace-nowrap"
-            >
-              التوصيل
-            </a>
             <button
               type="button"
               onClick={() => {
-                void ensureDeliveryMetaLoaded();
                 setDrawerInitialView('cart');
                 setDrawerOpen(true);
               }}
@@ -726,29 +673,29 @@ export function StorefrontApp() {
       </header>
 
       <main className="flex-1">
-        <section className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 pt-5 sm:pt-8 pb-8 sm:pb-12">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 items-stretch">
-            <div className="lg:col-span-6 bg-[#141518] text-white rounded-2xl p-5 sm:p-10 lg:p-12 flex flex-col justify-between gap-6 sm:gap-8">
-              <div className="space-y-4 sm:space-y-5">
+        <section className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-5 sm:pb-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-stretch">
+            <div className="lg:col-span-6 bg-[#141518] text-white rounded-2xl p-5 sm:p-8 lg:p-10 flex flex-col justify-between gap-5 sm:gap-6">
+              <div className="space-y-3 sm:space-y-4">
                 <p className="text-xs font-semibold text-[#D2A773] tracking-wide">
                   تشكيلة الرجال المعاصرة · الجزائر
                 </p>
                 <h1
                   className="font-bold leading-[1.2] tracking-tight text-white"
-                  style={{ fontSize: 'clamp(1.6rem, 3.8vw, 3.25rem)', textWrap: 'balance' }}
+                  style={{ fontSize: 'clamp(1.5rem, 3.4vw, 2.85rem)', textWrap: 'balance' }}
                 >
                   أناقة رجالية متقنة، مصممة لحضورك اليومي
                 </h1>
-                <p className="text-xs sm:text-base text-white/75 leading-relaxed max-w-lg">
-                  قطع مختارة بعناية من باهي بوتيك بخامات فاخرة ومقاسات مضبوطة من S إلى XXL، مع توصيل سريع
-                  وشامل إلى 69 ولاية وجميع البلديات.
+                <p className="text-xs sm:text-sm text-white/75 leading-relaxed max-w-lg">
+                  قطع مختارة بعناية من باهي بوتيك بخامات فاخرة ومقاسات من S إلى XXL، مع توصيل لجميع
+                  الولايات والدفع عند الاستلام.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-4 pt-1">
                 <a
                   href="#collection"
-                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#D2A773] px-6 py-3 text-sm font-bold text-[#141518] hover:bg-[#E0BA8A] transition-colors whitespace-nowrap"
+                  className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#D2A773] px-6 py-2.5 text-sm font-bold text-[#141518] hover:bg-[#E0BA8A] transition-colors whitespace-nowrap"
                 >
                   <span>تصفح التشكيلة</span>
                   <ArrowDownLeft className="h-4 w-4 shrink-0" />
@@ -756,7 +703,7 @@ export function StorefrontApp() {
               </div>
             </div>
 
-            <div className="lg:col-span-6 rounded-2xl overflow-hidden bg-white border border-black/8 flex items-center justify-center p-2 sm:p-4 min-h-[230px] sm:min-h-[320px] lg:min-h-[460px]">
+            <div className="lg:col-span-6 rounded-2xl overflow-hidden bg-white border border-black/8 flex items-center justify-center p-2 sm:p-3 min-h-[200px] sm:min-h-[260px] lg:min-h-[340px] max-h-[360px]">
               <img
                 src="/assets/aistudio/943984674_1603644368186648_6452186680615709640_n_7ec1d1fd.jpg"
                 alt="باهي بوتيك — Bahi Boutique Couture & Menswear"
@@ -766,28 +713,9 @@ export function StorefrontApp() {
               />
             </div>
           </div>
-
-          <div className="mt-4 sm:mt-6 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <div className="rounded-xl bg-white border border-black/8 px-3.5 py-3 sm:px-5 sm:py-4 space-y-1">
-              <p className="text-[11px] sm:text-xs text-[#64676E]">التغطية الجغرافية</p>
-              <p className="text-xs sm:text-sm font-bold text-[#141518]">توصيل لـ 69 ولاية وكل البلديات</p>
-            </div>
-            <div className="rounded-xl bg-white border border-black/8 px-3.5 py-3 sm:px-5 sm:py-4 space-y-1">
-              <p className="text-[11px] sm:text-xs text-[#64676E]">المقاسات المتوفرة</p>
-              <p className="text-xs sm:text-sm font-bold text-[#141518] font-display">S · M · L · XL · XXL</p>
-            </div>
-            <div className="rounded-xl bg-white border border-black/8 px-3.5 py-3 sm:px-5 sm:py-4 space-y-1">
-              <p className="text-[11px] sm:text-xs text-[#64676E]">طريقة الدفع</p>
-              <p className="text-xs sm:text-sm font-bold text-[#141518]">الدفع عند الاستلام بأمان</p>
-            </div>
-            <div className="rounded-xl bg-white border border-black/8 px-3.5 py-3 sm:px-5 sm:py-4 space-y-1">
-              <p className="text-[11px] sm:text-xs text-[#64676E]">شركات الشحن</p>
-              <p className="text-xs sm:text-sm font-bold text-[#141518]">للمنزل أو لمكتب التوصيل</p>
-            </div>
-          </div>
         </section>
 
-        <section id="collection" className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-6 sm:space-y-8">
+        <section id="collection" className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-5 sm:space-y-7">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 sm:gap-6 border-b border-black/8 pb-5 sm:pb-6">
             <div className="space-y-1.5">
               <p className="text-xs font-semibold text-[#946B3B]">تشكيلة الموسم</p>
@@ -919,14 +847,6 @@ export function StorefrontApp() {
             </div>
           )}
         </section>
-
-        <div ref={deliverySectionRef}>
-          <DeliveryEstimatorSection
-            wilayas={store.wilayas}
-            offices={store.offices}
-            overrides={store.municipalityOverrides}
-          />
-        </div>
       </main>
 
       <footer id="contact" className="bg-[#121316] text-white border-t border-white/10">
@@ -992,9 +912,6 @@ export function StorefrontApp() {
               <a href="#collection" className="hover:text-white transition-colors">
                 التشكيلة
               </a>
-              <a href="#delivery" className="hover:text-white transition-colors">
-                التوصيل
-              </a>
               <a href="#contact" className="hover:text-white transition-colors">
                 تواصل معنا
               </a>
@@ -1027,6 +944,7 @@ export function StorefrontApp() {
             offices={store.offices}
             overrides={store.municipalityOverrides}
             instagramUrl={instagramUrl}
+            onEnterCheckout={() => void ensureDeliveryMetaLoaded()}
             onClose={() => setDrawerOpen(false)}
             onUpdateQuantity={handleUpdateCartQuantity}
             onRemoveItem={handleRemoveCartItem}

@@ -116,6 +116,5 @@ export function buildInitialStoreData(): StoreData {
       },
     ],
     orders: [],
-    adminPin: '1234',
   };
 }

@@ -39,6 +39,7 @@ interface CheckoutDrawerProps {
   offices: DeliveryOffice[];
   overrides: MunicipalityOverride[];
   instagramUrl?: string;
+  onEnterCheckout?: () => void;
   onClose: () => void;
   onUpdateQuantity: (productId: string, size: SizeKey, quantity: number, color?: string) => void;
   onRemoveItem: (productId: string, size: SizeKey, color?: string) => void;
@@ -62,6 +63,7 @@ export function CheckoutDrawer({
   offices,
   overrides,
   instagramUrl,
+  onEnterCheckout,
   onClose,
   onUpdateQuantity,
   onRemoveItem,
@@ -91,6 +93,12 @@ export function CheckoutDrawer({
       setConfirmedOrder(null);
     }
   }, [isOpen, initialView]);
+
+  useEffect(() => {
+    if (isOpen && step === 'checkout') {
+      onEnterCheckout?.();
+    }
+  }, [isOpen, step, onEnterCheckout]);
 
   useEffect(() => {
     if (activeOffices.length > 0 && !activeOffices.some((o) => o.id === officeId)) {
@@ -613,7 +621,11 @@ export function CheckoutDrawer({
 
                   <div className="space-y-1.5">
                     <span className="block text-xs font-semibold text-[#3C3E44]">طريقة الاستلام *</span>
-                    {!anyAvailable ? (
+                    {wilayas.length === 0 ? (
+                      <div className="rounded-xl border border-black/10 bg-[#F9F9F7] px-3.5 py-3 text-xs font-medium text-[#5C5E64]">
+                        جاري تحميل قائمة الولايات وأسعار التوصيل...
+                      </div>
+                    ) : !anyAvailable ? (
                       <div className="rounded-xl border border-[#C53030]/30 bg-[#FDF2F2] px-3.5 py-3 text-xs font-semibold text-[#9B1C1C]">
                         عذراً، لا يوجد توصيل حالياً إلى ولاية {selectedWilaya?.nameAr} عبر هذا المكتب.
                         يرجى اختيار ولاية أخرى أو تجربة مكتب توصيل آخر.
@@ -701,14 +713,24 @@ export function CheckoutDrawer({
               {step === 'checkout' && (
                 <div className="flex justify-between text-[#5C5E64]">
                   <span>
-                    التوصيل ({selectedWilaya?.nameAr} — {deliveryType === 'home' ? 'للمنزل' : 'للمكتب'}):
+                    {wilayas.length === 0
+                      ? 'التوصيل:'
+                      : `التوصيل (${selectedWilaya?.nameAr} — ${deliveryType === 'home' ? 'للمنزل' : 'للمكتب'}):`}
                   </span>
                   <span
                     className={`font-mono-num font-semibold ${
-                      isDeliveryAvailable ? 'text-[#141518]' : 'text-[#9B1C1C]'
+                      wilayas.length === 0
+                        ? 'text-[#5C5E64]'
+                        : isDeliveryAvailable
+                          ? 'text-[#141518]'
+                          : 'text-[#9B1C1C]'
                     }`}
                   >
-                    {isDeliveryAvailable ? formatDzd(deliveryFee) : 'لا يوجد توصيل'}
+                    {wilayas.length === 0
+                      ? 'جاري التحميل...'
+                      : isDeliveryAvailable
+                        ? formatDzd(deliveryFee)
+                        : 'لا يوجد توصيل'}
                   </span>
                 </div>
               )}
@@ -741,14 +763,16 @@ export function CheckoutDrawer({
               <button
                 type="button"
                 onClick={submitOrder}
-                disabled={submitting || !isDeliveryAvailable}
+                disabled={submitting || wilayas.length === 0 || !isDeliveryAvailable}
                 className="w-full min-h-[46px] rounded-lg bg-[#141518] px-5 py-3 text-sm font-semibold text-white hover:bg-[#272930] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
-                {!isDeliveryAvailable
-                  ? 'التوصيل غير متاح لهذه الولاية'
-                  : submitting
-                    ? 'جاري تسجيل الطلب...'
-                    : 'تأكيد الطلب — الدفع عند الاستلام'}
+                {wilayas.length === 0
+                  ? 'جاري تحميل الولايات...'
+                  : !isDeliveryAvailable
+                    ? 'التوصيل غير متاح لهذه الولاية'
+                    : submitting
+                      ? 'جاري تسجيل الطلب...'
+                      : 'تأكيد الطلب — الدفع عند الاستلام'}
               </button>
             )}
           </div>

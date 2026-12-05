@@ -6,6 +6,7 @@ import {
   type AppCheck,
 } from 'firebase/app-check';
 import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const app = initializeApp(firebaseConfig);
@@ -41,6 +42,7 @@ export const db = initializeFirestore(
   { experimentalAutoDetectLongPolling: true },
   firebaseConfig.firestoreDatabaseId
 );
+export const storage = getStorage(app);
 
 export enum OperationType {
   CREATE = 'create',

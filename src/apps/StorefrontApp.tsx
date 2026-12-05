@@ -514,7 +514,7 @@ export function StorefrontApp() {
   );
 
   return (
-    <div id="top" className="min-h-screen flex flex-col bg-[#F6F6F4] text-[#141518] overflow-x-hidden">
+    <div id="top" className="min-h-screen flex flex-col bg-[#F6F6F4] text-[#141518] overflow-x-clip">
       <header className="sticky top-0 z-40 border-b border-black/8 bg-[#F6F6F4]/92 backdrop-blur-md">
         <div className="mx-auto max-w-[1200px] px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
           <a
